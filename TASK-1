@@ -1,0 +1,338 @@
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+import sqlite3
+from sqlalchemy import create_engine
+
+# -------------------------------------------------
+# PAGE CONFIG
+# -------------------------------------------------
+st.set_page_config(
+    page_title="Sales & Revenue Dashboard",
+    page_icon="📊",
+    layout="wide"
+)
+
+st.title("📊 Sales & Revenue Analytics Dashboard")
+
+# -------------------------------------------------
+# DATA LOADING FUNCTIONS
+# -------------------------------------------------
+
+@st.cache_data
+def load_csv(file):
+    return pd.read_csv(file)
+
+@st.cache_data
+def load_excel(file):
+    return pd.read_excel(file)
+
+def load_sqlite(db_file, table_name):
+    conn = sqlite3.connect(db_file)
+    df = pd.read_sql(f"SELECT * FROM {table_name}", conn)
+    conn.close()
+    return df
+
+# -------------------------------------------------
+# SIDEBAR - DATA SOURCE
+# -------------------------------------------------
+
+st.sidebar.header("Data Source")
+
+source = st.sidebar.radio(
+    "Choose Data Source",
+    ["CSV", "Excel", "SQLite Database"]
+)
+
+df = None
+
+# -------------------------------------------------
+# CSV
+# -------------------------------------------------
+
+if source == "CSV":
+    file = st.sidebar.file_uploader(
+        "Upload CSV File",
+        type=["csv"]
+    )
+
+    if file:
+        df = load_csv(file)
+
+# -------------------------------------------------
+# EXCEL
+# -------------------------------------------------
+
+elif source == "Excel":
+    file = st.sidebar.file_uploader(
+        "Upload Excel File",
+        type=["xlsx"]
+    )
+
+    if file:
+        df = load_excel(file)
+
+# -------------------------------------------------
+# SQLITE
+# -------------------------------------------------
+
+elif source == "SQLite Database":
+
+    db_file = st.sidebar.file_uploader(
+        "Upload SQLite DB",
+        type=["db", "sqlite"]
+    )
+
+    table_name = st.sidebar.text_input(
+        "Table Name",
+        value="sales"
+    )
+
+    if db_file and table_name:
+        with open("temp.db", "wb") as f:
+            f.write(db_file.read())
+
+        df = load_sqlite("temp.db", table_name)
+
+# -------------------------------------------------
+# SAMPLE DATA MESSAGE
+# -------------------------------------------------
+
+if df is None:
+    st.info("""
+Upload a dataset containing:
+
+Date
+Product
+Category
+Sales
+Revenue
+Region
+Customer
+
+Example columns:
+Date | Product | Category | Sales | Revenue | Region
+""")
+    st.stop()
+
+# -------------------------------------------------
+# DATA PREPARATION
+# -------------------------------------------------
+
+st.subheader("Dataset Preview")
+st.dataframe(df.head())
+
+# Convert Date
+if "Date" in df.columns:
+    df["Date"] = pd.to_datetime(df["Date"])
+
+# -------------------------------------------------
+# FILTERS / SLICERS
+# -------------------------------------------------
+
+st.sidebar.header("Filters")
+
+if "Region" in df.columns:
+    region_filter = st.sidebar.multiselect(
+        "Region",
+        options=df["Region"].dropna().unique(),
+        default=df["Region"].dropna().unique()
+    )
+
+    df = df[df["Region"].isin(region_filter)]
+
+if "Category" in df.columns:
+    category_filter = st.sidebar.multiselect(
+        "Category",
+        options=df["Category"].dropna().unique(),
+        default=df["Category"].dropna().unique()
+    )
+
+    df = df[df["Category"].isin(category_filter)]
+
+if "Product" in df.columns:
+    product_filter = st.sidebar.multiselect(
+        "Product",
+        options=df["Product"].dropna().unique(),
+        default=df["Product"].dropna().unique()
+    )
+
+    df = df[df["Product"].isin(product_filter)]
+
+# -------------------------------------------------
+# KPI CALCULATIONS
+# -------------------------------------------------
+
+total_sales = df["Sales"].sum() if "Sales" in df.columns else 0
+
+total_revenue = (
+    df["Revenue"].sum()
+    if "Revenue" in df.columns
+    else 0
+)
+
+total_orders = len(df)
+
+avg_order_value = (
+    total_revenue / total_orders
+    if total_orders > 0
+    else 0
+)
+
+# -------------------------------------------------
+# KPI CARDS
+# -------------------------------------------------
+
+col1, col2, col3, col4 = st.columns(4)
+
+col1.metric(
+    "Total Sales",
+    f"{total_sales:,.0f}"
+)
+
+col2.metric(
+    "Total Revenue",
+    f"${total_revenue:,.2f}"
+)
+
+col3.metric(
+    "Orders",
+    f"{total_orders:,}"
+)
+
+col4.metric(
+    "Avg Order Value",
+    f"${avg_order_value:,.2f}"
+)
+
+# -------------------------------------------------
+# REVENUE TREND
+# -------------------------------------------------
+
+if "Date" in df.columns and "Revenue" in df.columns:
+
+    revenue_trend = (
+        df.groupby("Date")["Revenue"]
+        .sum()
+        .reset_index()
+    )
+
+    fig = px.line(
+        revenue_trend,
+        x="Date",
+        y="Revenue",
+        title="Revenue Trend"
+    )
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
+
+# -------------------------------------------------
+# CHARTS ROW
+# -------------------------------------------------
+
+c1, c2 = st.columns(2)
+
+# Top Products
+
+with c1:
+
+    if "Product" in df.columns and "Revenue" in df.columns:
+
+        top_products = (
+            df.groupby("Product")["Revenue"]
+            .sum()
+            .reset_index()
+            .sort_values(
+                by="Revenue",
+                ascending=False
+            )
+            .head(10)
+        )
+
+        fig = px.bar(
+            top_products,
+            x="Product",
+            y="Revenue",
+            title="Top Performing Products"
+        )
+
+        st.plotly_chart(
+            fig,
+            use_container_width=True
+        )
+
+# Category Analysis
+
+with c2:
+
+    if "Category" in df.columns and "Revenue" in df.columns:
+
+        category_data = (
+            df.groupby("Category")["Revenue"]
+            .sum()
+            .reset_index()
+        )
+
+        fig = px.pie(
+            category_data,
+            names="Category",
+            values="Revenue",
+            title="Revenue by Category"
+        )
+
+        st.plotly_chart(
+            fig,
+            use_container_width=True
+        )
+
+# -------------------------------------------------
+# REGION ANALYSIS
+# -------------------------------------------------
+
+if "Region" in df.columns and "Revenue" in df.columns:
+
+    region_data = (
+        df.groupby("Region")["Revenue"]
+        .sum()
+        .reset_index()
+    )
+
+    fig = px.bar(
+        region_data,
+        x="Region",
+        y="Revenue",
+        color="Revenue",
+        title="Revenue by Region"
+    )
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True
+    )
+
+# -------------------------------------------------
+# DETAILED DATA
+# -------------------------------------------------
+
+st.subheader("Filtered Data")
+
+st.dataframe(
+    df,
+    use_container_width=True
+)
+
+# -------------------------------------------------
+# DOWNLOAD REPORT
+# -------------------------------------------------
+
+csv = df.to_csv(index=False).encode("utf-8")
+
+st.download_button(
+    "📥 Download Filtered Data",
+    csv,
+    "sales_report.csv",
+    "text/csv"
+)
